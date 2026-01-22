@@ -156,10 +156,14 @@ test-filetype:
       # Test filetype detection
       cat > /tmp/test-ft.lua << 'EOF'
       vim.opt.runtimepath:prepend(vim.env.PLUGIN_PATH)
+      -- Enable filetype detection before loading the plugin
+      vim.cmd('filetype on')
       dofile(vim.env.PLUGIN_PATH .. '/plugin/geode.lua')
 
       local function test_filetype(file, expected)
         vim.cmd('edit ' .. file)
+        -- Trigger filetype detection
+        vim.cmd('filetype detect')
         if vim.bo.filetype == expected then
           print("OK: " .. file .. " detected as " .. expected)
           return true
