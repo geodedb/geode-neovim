@@ -39,8 +39,12 @@ syn keyword gqlGraph START END LENGTH NODES RELATIONSHIPS
 syn keyword gqlTransaction BEGIN COMMIT ROLLBACK TRANSACTION
 
 " Keywords - Logical
-syn keyword gqlLogical AND OR XOR NOT IS NULL TRUE FALSE
-syn keyword gqlLogical IN CONTAINS STARTS ENDS WITH
+" Note: 'AND', 'NOT', 'CONTAINS' conflict with vim syn keyword arguments
+syn keyword gqlLogical OR XOR IS NULL TRUE FALSE
+syn keyword gqlLogical IN STARTS ENDS WITH
+syn match gqlLogical "\<AND\>"
+syn match gqlLogical "\<NOT\>"
+syn match gqlLogical "\<CONTAINS\>"
 
 " Keywords - Comparison
 syn keyword gqlCompare DISTINCT ASC DESC ASCENDING DESCENDING
@@ -62,7 +66,11 @@ syn keyword gqlFunction upper lower toLower toUpper
 syn keyword gqlFunction date datetime time localtime localdatetime duration
 syn keyword gqlFunction timestamp year month day hour minute second
 syn keyword gqlFunction point distance
-syn keyword gqlFunction range reduce extract filter all any none single
+" Note: 'all', 'any', 'none' can conflict with vim syn keyword arguments
+syn keyword gqlFunction range reduce extract filter single
+syn match gqlFunction "\<all\>"
+syn match gqlFunction "\<any\>"
+syn match gqlFunction "\<none\>"
 syn keyword gqlFunction shortestPath allShortestPaths
 
 " Keywords - Geode-specific
