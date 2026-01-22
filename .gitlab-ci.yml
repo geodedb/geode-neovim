@@ -1,0 +1,215 @@
+stages:
+  - validate
+  - lint
+  - test
+
+variables:
+  GIT_DEPTH: 1
+
+# Validate plugin structure
+validate-structure:
+  stage: validate
+  image: alpine:latest
+  script:
+    - |
+      echo "Validating plugin structure..."
+
+      # Required directories
+      test -d "lua" || { echo "Missing lua directory"; exit 1; }
+      test -d "lua/geode" || { echo "Missing lua/geode directory"; exit 1; }
+      test -d "plugin" || { echo "Missing plugin directory"; exit 1; }
+      test -d "syntax" || { echo "Missing syntax directory"; exit 1; }
+      test -d "ftplugin" || { echo "Missing ftplugin directory"; exit 1; }
+      test -d "doc" || { echo "Missing doc directory"; exit 1; }
+
+      # Required files
+      test -f "lua/geode/init.lua" || { echo "Missing lua/geode/init.lua"; exit 1; }
+      test -f "lua/geode/snippets.lua" || { echo "Missing lua/geode/snippets.lua"; exit 1; }
+      test -f "plugin/geode.lua" || { echo "Missing plugin/geode.lua"; exit 1; }
+      test -f "syntax/gql.vim" || { echo "Missing syntax/gql.vim"; exit 1; }
+      test -f "ftplugin/gql.lua" || { echo "Missing ftplugin/gql.lua"; exit 1; }
+      test -f "doc/geode.txt" || { echo "Missing doc/geode.txt"; exit 1; }
+
+      echo "Plugin structure is valid!"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+# Validate Vimscript syntax
+validate-vimscript:
+  stage: validate
+  image: alpine:latest
+  before_script:
+    - apk add --no-cache vim
+  script:
+    - |
+      echo "Validating Vimscript files..."
+      for file in $(find . -name "*.vim" -type f); do
+        echo "Checking $file..."
+        vim -es -u NONE -c "source $file" -c "quit" 2>&1 || {
+          echo "Syntax error in $file"
+          exit 1
+        }
+      done
+      echo "All Vimscript files are valid!"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+# Lint Lua files with luacheck
+lint-lua:
+  stage: lint
+  image: alpine:latest
+  before_script:
+    - apk add --no-cache lua5.4 luarocks5.4
+    - luarocks-5.4 install luacheck
+  script:
+    - |
+      echo "Linting Lua files..."
+      luacheck lua/ --globals vim --no-max-line-length --codes || true
+      echo "Lua linting complete!"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  allow_failure: true
+
+# Test plugin loads in Neovim
+test-neovim-loading:
+  stage: test
+  image: alpine:latest
+  before_script:
+    - apk add --no-cache neovim
+  script:
+    - |
+      echo "Testing Neovim plugin loading..."
+
+      # Create minimal init.lua that loads the plugin
+      mkdir -p /tmp/nvim-test
+      cat > /tmp/nvim-test/init.lua << 'EOF'
+      vim.opt.runtimepath:prepend(vim.env.PLUGIN_PATH)
+      local ok, geode = pcall(require, 'geode')
+      if not ok then
+        print("FAIL: Could not load geode module: " .. tostring(geode))
+        vim.cmd('cquit 1')
+      end
+      print("OK: geode module loaded successfully")
+
+      -- Test setup function exists
+      if type(geode.setup) ~= 'function' then
+        print("FAIL: geode.setup is not a function")
+        vim.cmd('cquit 2')
+      end
+      print("OK: geode.setup exists")
+
+      -- Test default config exists
+      if type(geode.config) ~= 'table' then
+        print("FAIL: geode.config is not a table")
+        vim.cmd('cquit 3')
+      end
+      print("OK: geode.config exists")
+
+      -- Test snippets module
+      local snippets_ok, snippets = pcall(require, 'geode.snippets')
+      if not snippets_ok then
+        print("WARN: Could not load geode.snippets (LuaSnip not available)")
+      else
+        print("OK: geode.snippets loaded")
+      end
+
+      vim.cmd('quit')
+      EOF
+
+      # Run Neovim with the test config
+      PLUGIN_PATH=$(pwd) nvim --headless -u /tmp/nvim-test/init.lua 2>&1
+
+      echo "Neovim plugin loads correctly!"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+# Test filetype detection
+test-filetype:
+  stage: test
+  image: alpine:latest
+  before_script:
+    - apk add --no-cache neovim
+  script:
+    - |
+      echo "Testing filetype detection..."
+
+      # Create test files
+      mkdir -p /tmp/test-files
+      echo "MATCH (n) RETURN n" > /tmp/test-files/test.gql
+      echo "MATCH (n) RETURN n" > /tmp/test-files/test.cypher
+      echo "MATCH (n) RETURN n" > /tmp/test-files/test.gcypher
+      echo "MATCH (n) RETURN n" > /tmp/test-files/test.pgql
+
+      # Test filetype detection
+      cat > /tmp/test-ft.lua << 'EOF'
+      vim.opt.runtimepath:prepend(vim.env.PLUGIN_PATH)
+      dofile(vim.env.PLUGIN_PATH .. '/plugin/geode.lua')
+
+      local function test_filetype(file, expected)
+        vim.cmd('edit ' .. file)
+        if vim.bo.filetype == expected then
+          print("OK: " .. file .. " detected as " .. expected)
+          return true
+        else
+          print("FAIL: " .. file .. " detected as " .. vim.bo.filetype .. ", expected " .. expected)
+          return false
+        end
+      end
+
+      local all_ok = true
+      all_ok = test_filetype('/tmp/test-files/test.gql', 'gql') and all_ok
+      all_ok = test_filetype('/tmp/test-files/test.gcypher', 'gql') and all_ok
+      all_ok = test_filetype('/tmp/test-files/test.cypher', 'gql') and all_ok
+      all_ok = test_filetype('/tmp/test-files/test.pgql', 'gql') and all_ok
+
+      if not all_ok then
+        vim.cmd('cquit 1')
+      end
+      vim.cmd('quit')
+      EOF
+
+      PLUGIN_PATH=$(pwd) nvim --headless -u NONE -c "lua dofile('/tmp/test-ft.lua')" 2>&1
+
+      echo "Filetype detection works correctly!"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+# Test help documentation
+test-help:
+  stage: test
+  image: alpine:latest
+  before_script:
+    - apk add --no-cache neovim
+  script:
+    - |
+      echo "Testing help documentation..."
+
+      # Generate help tags
+      nvim --headless -c "helptags doc/" -c "quit" 2>&1
+
+      # Check tags file was generated
+      test -f "doc/tags" || { echo "Help tags not generated"; exit 1; }
+
+      # Test help topic exists
+      cat > /tmp/test-help.lua << 'EOF'
+      vim.opt.runtimepath:prepend(vim.env.PLUGIN_PATH)
+      local ok = pcall(vim.cmd, 'help geode')
+      if not ok then
+        print("FAIL: geode help topic not found")
+        vim.cmd('cquit 1')
+      end
+      print("OK: geode help topic found")
+      vim.cmd('quit')
+      EOF
+
+      PLUGIN_PATH=$(pwd) nvim --headless -u NONE -c "lua dofile('/tmp/test-help.lua')" 2>&1
+
+      echo "Help documentation is valid!"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
