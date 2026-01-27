@@ -1,0 +1,31 @@
+# Neovim plugin gitignore
+
+# Swap files
+*.swp
+*.swo
+*~
+
+# Tags
+tags
+tags.*
+
+# Neovim
+.netrwhist
+
+# Luarocks
+*.src.rock
+*.zip
+*.tar.gz
+
+# Generated docs
+doc/tags
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Editor directories
+.idea/
+.vscode/
+*.sublime-project
+*.sublime-workspace
