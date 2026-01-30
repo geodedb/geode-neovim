@@ -1,14 +1,35 @@
+" =============================================================================
+" DEPRECATION NOTICE
+" =============================================================================
+" This file is a LEGACY EXAMPLE and is NOT part of the main Geode plugin.
+"
+" For the recommended, security-hardened configuration, use the main plugin:
+"
+"   lua require("geode").setup()
+"
+" The main plugin (in lua/geode/ and plugin/geode.lua) provides:
+"   - Better syntax highlighting (syntax/gql.vim)
+"   - Input validation for all configuration options
+"   - TLS support for secure server connections
+"   - LSP integration with security warnings
+"
+" This example file is retained for reference only.
+" =============================================================================
+
 " Geode GQL filetype detection and syntax for Vim/Neovim
 " Add this to your ~/.vim/ftdetect/gql.vim or ~/.config/nvim/ftdetect/gql.vim
 
-" Filetype detection
-autocmd BufNewFile,BufRead *.gql setfiletype gql
-autocmd BufNewFile,BufRead *.gcypher setfiletype gql
-autocmd BufNewFile,BufRead *.cypher setfiletype cypher
-autocmd BufNewFile,BufRead *.pgql setfiletype gql
+" Use autogroup to prevent duplicate autocmds on reload
+augroup GeodeGqlLegacyFiletype
+  autocmd!
+  autocmd BufNewFile,BufRead *.gql setfiletype gql
+  autocmd BufNewFile,BufRead *.gcypher setfiletype gql
+  autocmd BufNewFile,BufRead *.cypher setfiletype cypher
+  autocmd BufNewFile,BufRead *.pgql setfiletype gql
+augroup END
 
 " Basic syntax highlighting (minimal version)
-" For full syntax, use the Lua configuration with Tree-sitter
+" For full syntax, use the main plugin's syntax/gql.vim
 
 if exists("b:current_syntax")
   finish
@@ -67,8 +88,9 @@ syntax match gqlNumber "\<\d\+\.\d*\>"
 syntax match gqlNumber "\<\d\+[eE][+-]\?\d\+\>"
 syntax match gqlNumber "\<\d\+\.\d*[eE][+-]\?\d\+\>"
 
-" Comments
+" Comments - includes both // and -- style comments
 syntax match gqlComment "//.*$"
+syntax match gqlComment "--.*$"
 syntax region gqlComment start="/\*" end="\*/"
 
 " Parameters

@@ -14,7 +14,7 @@ repos:
   - id: mixed-line-ending
     args: [--fix=lf]
   - id: check-yaml
-    args: [--unsafe]
+    # Security: Do not use --unsafe flag to prevent arbitrary Python execution via YAML
   - id: check-json
   - id: detect-private-key
   - id: check-added-large-files

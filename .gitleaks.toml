@@ -9,11 +9,11 @@ useDefault = true
 
 [allowlist]
 description = "Global allowlist"
+# Only allowlist test directories and log files
+# Do NOT exclude source files (.lua, .vim) or documentation (.md) wholesale
+# to ensure secrets in these files are detected
 paths = [
   '''testdata''',
   '''tests/.*''',
-  '''.*\.lua$''',
-  '''.*\.vim$''',
-  '''.*\.md$''',
   '''.*\.log$''',
 ]

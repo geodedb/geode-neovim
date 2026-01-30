@@ -3,6 +3,25 @@
 
 local M = {}
 
+-- Configuration bounds (for validation)
+M.TIMEOUT_MIN = 1000      -- 1 second minimum
+M.TIMEOUT_MAX = 600000    -- 10 minutes maximum
+M.TIMEOUT_DEFAULT = 30000 -- 30 seconds default
+M.MAX_RESULTS_MIN = 1
+M.MAX_RESULTS_MAX = 100000
+M.MAX_RESULTS_DEFAULT = 1000
+M.PORT_MIN = 1
+M.PORT_MAX = 65535
+
+-- Allowed LSP commands (for security validation)
+M.ALLOWED_LSP_COMMANDS = { "geode", "geode-lsp" }
+
+-- Valid output formats
+M.VALID_OUTPUT_FORMATS = { "json", "table" }
+
+-- Valid Neovim border styles
+M.VALID_FLOAT_BORDERS = { "none", "single", "double", "rounded", "solid", "shadow" }
+
 -- Default configuration
 M.config = {
     -- LSP settings
@@ -17,6 +36,12 @@ M.config = {
         host = "localhost",
         port = 3141,
         auto_connect = false,
+        -- TLS settings for secure connections
+        tls = false,             -- Enable TLS encryption
+        tls_skip_verify = false, -- Skip TLS certificate verification (insecure)
+        tls_cert = nil,          -- Path to client certificate (optional)
+        tls_key = nil,           -- Path to client key (optional)
+        tls_ca = nil,            -- Path to CA certificate (optional)
     },
     -- Query execution settings
     query = {
@@ -54,9 +79,338 @@ M.connected = false
 M.output_buf = nil
 M.output_win = nil
 
+-- Validation helper: check if IPv4 address has valid octets (0-255)
+function M.validate_ipv4(ip)
+    local octets = { ip:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$") }
+    if #octets ~= 4 then
+        return false
+    end
+    for _, octet in ipairs(octets) do
+        local num = tonumber(octet)
+        if not num or num < 0 or num > 255 then
+            return false
+        end
+    end
+    return true
+end
+
+-- Validation helper: check if IPv6 address in brackets is valid format
+-- Accepts: [::1], [::], [fe80::1], [2001:db8::1], etc.
+function M.validate_ipv6_bracketed(host)
+    -- Must start with [ and end with ]
+    if not host:match("^%[.+%]$") then
+        return false
+    end
+    -- Extract the IPv6 address inside brackets
+    local ipv6 = host:sub(2, -2)
+    -- Check for empty address
+    if ipv6 == "" then
+        return false
+    end
+    -- IPv6 must only contain hex digits, colons, and optionally a dot for IPv4-mapped
+    if not ipv6:match("^[%x:%.]+$") then
+        return false
+    end
+    -- Cannot have triple colons (:::) or more
+    if ipv6:match(":::") then
+        return false
+    end
+    -- Cannot have more than one :: (double colon compression)
+    local _, double_colon_count = ipv6:gsub("::", "")
+    if double_colon_count > 1 then
+        return false
+    end
+    -- Cannot start or end with single colon (except for ::)
+    if ipv6:match("^:[^:]") or ipv6:match("[^:]:$") then
+        return false
+    end
+    -- Count segments (groups between colons)
+    local segments = {}
+    for segment in ipv6:gmatch("[^:]+") do
+        table.insert(segments, segment)
+    end
+    -- With ::, can have fewer than 8 segments; without, must have exactly 8
+    if double_colon_count == 0 and #segments ~= 8 then
+        return false
+    end
+    if #segments > 8 then
+        return false
+    end
+    -- Validate each segment is valid hex (1-4 chars) or IPv4 (for last segment only)
+    for i, segment in ipairs(segments) do
+        if segment:match("%.") then
+            -- IPv4-mapped address (e.g., ::ffff:192.168.1.1) - only valid as last segment
+            if i ~= #segments then
+                return false
+            end
+            if not M.validate_ipv4(segment) then
+                return false
+            end
+        elseif #segment > 4 or not segment:match("^%x+$") then
+            return false
+        end
+    end
+    return true
+end
+
+-- Validation helper: check if host is valid format
+-- Accepts: hostname (alphanumeric, dots, hyphens), IPv4, IPv6 in brackets
+function M.validate_host(host)
+    if type(host) ~= "string" or host == "" then
+        return false, "Host must be a non-empty string"
+    end
+    -- Allow localhost
+    if host == "localhost" then
+        return true
+    end
+    -- Allow IPv4 addresses (with octet validation)
+    if host:match("^%d+%.%d+%.%d+%.%d+$") then
+        if M.validate_ipv4(host) then
+            return true
+        end
+        return false, "Invalid IPv4 address: octets must be 0-255"
+    end
+    -- Allow IPv6 in brackets (with format validation)
+    if host:match("^%[.+%]$") then
+        if M.validate_ipv6_bracketed(host) then
+            return true
+        end
+        return false, "Invalid IPv6 address format"
+    end
+    -- Allow hostnames: alphanumeric, dots, hyphens (no leading/trailing hyphens)
+    if host:match("^[%w][%w%.%-]*[%w]$") or host:match("^[%w]$") then
+        return true
+    end
+    return false, "Invalid host format. Expected hostname, IPv4, or [IPv6]"
+end
+
+-- Validation helper: check if port is in valid range
+function M.validate_port(port)
+    if type(port) ~= "number" then
+        return false, "Port must be a number"
+    end
+    if port < M.PORT_MIN or port > M.PORT_MAX then
+        return false, string.format("Port must be between %d and %d", M.PORT_MIN, M.PORT_MAX)
+    end
+    return true
+end
+
+-- Validation helper: check timeout bounds
+function M.validate_timeout(timeout)
+    if type(timeout) ~= "number" then
+        return false, "Timeout must be a number"
+    end
+    if timeout < M.TIMEOUT_MIN or timeout > M.TIMEOUT_MAX then
+        return false, string.format("Timeout must be between %d and %d ms", M.TIMEOUT_MIN, M.TIMEOUT_MAX)
+    end
+    return true
+end
+
+-- Validation helper: check max_results bounds
+function M.validate_max_results(max_results)
+    if type(max_results) ~= "number" then
+        return false, "max_results must be a number"
+    end
+    if max_results < M.MAX_RESULTS_MIN or max_results > M.MAX_RESULTS_MAX then
+        return false, string.format("max_results must be between %d and %d", M.MAX_RESULTS_MIN, M.MAX_RESULTS_MAX)
+    end
+    return true
+end
+
+-- Validation helper: check output_format is valid
+function M.validate_output_format(format)
+    if type(format) ~= "string" then
+        return false, "output_format must be a string"
+    end
+    for _, valid in ipairs(M.VALID_OUTPUT_FORMATS) do
+        if format == valid then
+            return true
+        end
+    end
+    return false, string.format(
+        "Invalid output_format '%s'. Must be one of: %s",
+        format,
+        table.concat(M.VALID_OUTPUT_FORMATS, ", ")
+    )
+end
+
+-- Validation helper: check float_border is valid Neovim border style
+function M.validate_float_border(border)
+    if type(border) ~= "string" then
+        return false, "float_border must be a string"
+    end
+    for _, valid in ipairs(M.VALID_FLOAT_BORDERS) do
+        if border == valid then
+            return true
+        end
+    end
+    return false, string.format(
+        "Invalid float_border '%s'. Must be one of: %s",
+        border,
+        table.concat(M.VALID_FLOAT_BORDERS, ", ")
+    )
+end
+
+-- Validation helper: check LSP command for security
+function M.validate_lsp_cmd(cmd)
+    if type(cmd) ~= "table" or #cmd == 0 then
+        return false, "LSP cmd must be a non-empty table"
+    end
+    local executable = cmd[1]
+    if type(executable) ~= "string" then
+        return false, "LSP cmd[1] must be a string"
+    end
+    -- Check against allowed commands
+    for _, allowed in ipairs(M.ALLOWED_LSP_COMMANDS) do
+        if executable == allowed then
+            return true
+        end
+    end
+    -- Not in allowed list - return warning (not error)
+    return true, string.format(
+        "LSP command '%s' is not in the default allowed list (%s). " ..
+        "Ensure this is intentional and the command is trusted.",
+        executable,
+        table.concat(M.ALLOWED_LSP_COMMANDS, ", ")
+    )
+end
+
+-- Validation helper: check file path for security (TLS certificates, etc.)
+-- Returns: ok (boolean), error_message (string or nil)
+function M.validate_file_path(path, purpose)
+    -- nil is valid (means not configured)
+    if path == nil then
+        return true
+    end
+    -- Must be a non-empty string if provided
+    if type(path) ~= "string" then
+        return false, purpose .. " path must be a string"
+    end
+    if path == "" then
+        return false, purpose .. " path cannot be empty"
+    end
+    -- Security: Check for path traversal attempts
+    if path:match("%.%.") then
+        return false, purpose .. " path cannot contain '..' (path traversal)"
+    end
+    -- Security: Path must be absolute to prevent ambiguity
+    if not path:match("^/") and not path:match("^%a:") then
+        return false, purpose .. " path must be absolute (start with / or drive letter)"
+    end
+    -- Check file exists using vim.loop (libuv)
+    local stat = vim.loop.fs_stat(path)
+    if not stat then
+        return false, purpose .. " file does not exist: " .. path
+    end
+    if stat.type ~= "file" then
+        return false, purpose .. " path is not a regular file: " .. path
+    end
+    return true
+end
+
+-- Validate all configuration options
+function M.validate_config()
+    local warnings = {}
+
+    -- Validate server host
+    local host_ok, host_err = M.validate_host(M.config.server.host)
+    if not host_ok then
+        vim.notify("Geode: Invalid server.host - " .. host_err .. ". Using default.", vim.log.levels.WARN)
+        M.config.server.host = "localhost"
+    end
+
+    -- Validate server port
+    local port_ok, port_err = M.validate_port(M.config.server.port)
+    if not port_ok then
+        vim.notify("Geode: Invalid server.port - " .. port_err .. ". Using default.", vim.log.levels.WARN)
+        M.config.server.port = 3141
+    end
+
+    -- Validate query timeout
+    local timeout_ok, timeout_err = M.validate_timeout(M.config.query.timeout)
+    if not timeout_ok then
+        vim.notify("Geode: Invalid query.timeout - " .. timeout_err .. ". Using default.", vim.log.levels.WARN)
+        M.config.query.timeout = M.TIMEOUT_DEFAULT
+    end
+
+    -- Validate max_results
+    local max_ok, max_err = M.validate_max_results(M.config.query.max_results)
+    if not max_ok then
+        vim.notify("Geode: Invalid query.max_results - " .. max_err .. ". Using default.", vim.log.levels.WARN)
+        M.config.query.max_results = M.MAX_RESULTS_DEFAULT
+    end
+
+    -- Validate output_format
+    local format_ok, format_err = M.validate_output_format(M.config.query.output_format)
+    if not format_ok then
+        vim.notify("Geode: Invalid query.output_format - " .. format_err .. ". Using 'json'.", vim.log.levels.WARN)
+        M.config.query.output_format = "json"
+    end
+
+    -- Validate float_border
+    local border_ok, border_err = M.validate_float_border(M.config.ui.float_border)
+    if not border_ok then
+        vim.notify("Geode: Invalid ui.float_border - " .. border_err .. ". Using 'rounded'.", vim.log.levels.WARN)
+        M.config.ui.float_border = "rounded"
+    end
+
+    -- Validate LSP command (warn but don't reset - user may have custom LSP)
+    local lsp_ok, lsp_msg = M.validate_lsp_cmd(M.config.lsp.cmd)
+    if not lsp_ok then
+        vim.notify("Geode: Invalid lsp.cmd - " .. lsp_msg .. ". LSP may not work.", vim.log.levels.ERROR)
+    elseif lsp_msg then
+        -- Warning about non-standard command
+        vim.notify("Geode: " .. lsp_msg, vim.log.levels.WARN)
+    end
+
+    -- TLS security warning
+    if M.config.server.tls and M.config.server.tls_skip_verify then
+        vim.notify(
+            "Geode: TLS certificate verification is disabled (tls_skip_verify=true). " ..
+            "This is insecure and should only be used for testing.",
+            vim.log.levels.WARN
+        )
+    end
+
+    -- Validate TLS certificate file paths (only if TLS is enabled and paths are configured)
+    if M.config.server.tls then
+        local cert_ok, cert_err = M.validate_file_path(M.config.server.tls_cert, "TLS certificate")
+        if not cert_ok then
+            vim.notify("Geode: " .. cert_err .. ". Disabling tls_cert.", vim.log.levels.WARN)
+            M.config.server.tls_cert = nil
+        end
+
+        local key_ok, key_err = M.validate_file_path(M.config.server.tls_key, "TLS key")
+        if not key_ok then
+            vim.notify("Geode: " .. key_err .. ". Disabling tls_key.", vim.log.levels.WARN)
+            M.config.server.tls_key = nil
+        end
+
+        local ca_ok, ca_err = M.validate_file_path(M.config.server.tls_ca, "TLS CA")
+        if not ca_ok then
+            vim.notify("Geode: " .. ca_err .. ". Disabling tls_ca.", vim.log.levels.WARN)
+            M.config.server.tls_ca = nil
+        end
+    end
+
+    -- Warn if connecting to non-localhost without TLS
+    if M.config.server.host ~= "localhost"
+        and M.config.server.host ~= "127.0.0.1"
+        and not M.config.server.tls then
+        vim.notify(
+            "Geode: Connecting to remote server without TLS. " ..
+            "Consider enabling server.tls for encrypted connections.",
+            vim.log.levels.WARN
+        )
+    end
+end
+
 -- Setup function
 function M.setup(opts)
     M.config = vim.tbl_deep_extend("force", M.config, opts or {})
+
+    -- Validate configuration
+    M.validate_config()
 
     -- Setup filetype detection
     M.setup_filetype()
@@ -310,17 +664,86 @@ function M.explain_query()
     M.execute_query(query)
 end
 
+-- Build command with TLS options if enabled
+-- Returns: args table, or nil and error message if validation fails
+function M.build_server_args()
+    local args = {
+        "--server", string.format("%s:%d", M.config.server.host, M.config.server.port),
+    }
+
+    -- Add TLS options if enabled
+    if M.config.server.tls then
+        table.insert(args, "--tls")
+        if M.config.server.tls_skip_verify then
+            table.insert(args, "--tls-skip-verify")
+        end
+        -- Validate and add TLS cert path (defense-in-depth: re-validate at runtime)
+        if M.config.server.tls_cert then
+            local ok, err = M.validate_file_path(M.config.server.tls_cert, "TLS certificate")
+            if not ok then
+                vim.notify("Geode: " .. err, vim.log.levels.ERROR)
+                return nil, err
+            end
+            table.insert(args, "--tls-cert")
+            table.insert(args, M.config.server.tls_cert)
+        end
+        -- Validate and add TLS key path
+        if M.config.server.tls_key then
+            local ok, err = M.validate_file_path(M.config.server.tls_key, "TLS key")
+            if not ok then
+                vim.notify("Geode: " .. err, vim.log.levels.ERROR)
+                return nil, err
+            end
+            table.insert(args, "--tls-key")
+            table.insert(args, M.config.server.tls_key)
+        end
+        -- Validate and add TLS CA path
+        if M.config.server.tls_ca then
+            local ok, err = M.validate_file_path(M.config.server.tls_ca, "TLS CA")
+            if not ok then
+                vim.notify("Geode: " .. err, vim.log.levels.ERROR)
+                return nil, err
+            end
+            table.insert(args, "--tls-ca")
+            table.insert(args, M.config.server.tls_ca)
+        end
+    end
+
+    return args
+end
+
 -- Execute query via geode CLI
 function M.execute_query(query)
-    local host = M.config.server.host
-    local port = M.config.server.port
+    local cmd = { "geode", "query" }
 
-    local cmd = {
-        "geode", "query",
-        "--server", string.format("%s:%d", host, port),
-        "--format", M.config.query.output_format,
-        query,
-    }
+    -- Add server connection args (with TLS if configured)
+    local server_args, err = M.build_server_args()
+    if not server_args then
+        vim.notify("Geode: Cannot execute query - " .. (err or "invalid configuration"), vim.log.levels.ERROR)
+        return
+    end
+    for _, arg in ipairs(server_args) do
+        table.insert(cmd, arg)
+    end
+
+    -- Add format
+    table.insert(cmd, "--format")
+    table.insert(cmd, M.config.query.output_format)
+
+    -- Add timeout if configured (pass as milliseconds)
+    if M.config.query.timeout then
+        table.insert(cmd, "--timeout")
+        table.insert(cmd, tostring(M.config.query.timeout))
+    end
+
+    -- Add max_results limit if configured
+    if M.config.query.max_results then
+        table.insert(cmd, "--limit")
+        table.insert(cmd, tostring(M.config.query.max_results))
+    end
+
+    -- Add the query itself
+    table.insert(cmd, query)
 
     vim.notify("Executing query...", vim.log.levels.INFO)
 
@@ -399,31 +822,63 @@ end
 function M.connect_server(addr)
     if addr and addr ~= "" then
         local host, port = addr:match("([^:]+):?(%d*)")
+
+        -- Validate host if provided
         if host then
+            local host_ok, host_err = M.validate_host(host)
+            if not host_ok then
+                vim.notify("Geode: Invalid host - " .. host_err, vim.log.levels.ERROR)
+                return
+            end
             M.config.server.host = host
         end
+
+        -- Validate port if provided
         if port and port ~= "" then
-            M.config.server.port = tonumber(port)
+            local port_num = tonumber(port)
+            local port_ok, port_err = M.validate_port(port_num)
+            if not port_ok then
+                vim.notify("Geode: Invalid port - " .. port_err, vim.log.levels.ERROR)
+                return
+            end
+            M.config.server.port = port_num
         end
     end
 
     local host = M.config.server.host
     local port = M.config.server.port
 
-    vim.notify(string.format("Connecting to %s:%d...", host, port), vim.log.levels.INFO)
+    -- Security warning for non-localhost without TLS
+    if host ~= "localhost" and host ~= "127.0.0.1" and not M.config.server.tls then
+        vim.notify(
+            "Geode: Connecting to remote server without TLS. Connection is not encrypted.",
+            vim.log.levels.WARN
+        )
+    end
+
+    local tls_status = M.config.server.tls and " (TLS)" or ""
+    vim.notify(string.format("Connecting to %s:%d%s...", host, port, tls_status), vim.log.levels.INFO)
 
     -- Test connection with a simple query
-    local cmd = {
-        "geode", "query",
-        "--server", string.format("%s:%d", host, port),
-        "RETURN 1",
-    }
+    local cmd = { "geode", "query" }
+
+    -- Add server connection args (with TLS if configured)
+    local server_args, err = M.build_server_args()
+    if not server_args then
+        vim.notify("Geode: Cannot connect - " .. (err or "invalid configuration"), vim.log.levels.ERROR)
+        return
+    end
+    for _, arg in ipairs(server_args) do
+        table.insert(cmd, arg)
+    end
+
+    table.insert(cmd, "RETURN 1")
 
     vim.fn.jobstart(cmd, {
         on_exit = function(_, code)
             if code == 0 then
                 M.connected = true
-                vim.notify(string.format("Connected to Geode at %s:%d", host, port), vim.log.levels.INFO)
+                vim.notify(string.format("Connected to Geode at %s:%d%s", host, port, tls_status), vim.log.levels.INFO)
             else
                 M.connected = false
                 vim.notify("Failed to connect to Geode server", vim.log.levels.ERROR)
@@ -440,11 +895,13 @@ end
 
 -- Show status
 function M.show_status()
+    local tls_status = M.config.server.tls and "Yes" or "No"
     local status = {
         "Geode Status:",
         "-------------",
         string.format("Connected: %s", M.connected and "Yes" or "No"),
         string.format("Server: %s:%d", M.config.server.host, M.config.server.port),
+        string.format("TLS Enabled: %s", tls_status),
         string.format("LSP Enabled: %s", M.config.lsp.enabled and "Yes" or "No"),
     }
 

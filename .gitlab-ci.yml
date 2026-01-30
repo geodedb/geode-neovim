@@ -18,8 +18,7 @@ include:
   - component: gitlab.com/devnw/ci-catalog/sbom-generate@latest
 
   - component: gitlab.com/devnw/ci-catalog/sbom-scan@latest
-    inputs:
-      allow_failure: true
+    # Security: Do not allow SBOM scan failures - vulnerabilities must block pipeline
 
   # Release creation
   - component: gitlab.com/devnw/ci-catalog/release-semantic@latest
@@ -41,11 +40,18 @@ stages:
 
 variables:
   GIT_DEPTH: 1
+  # Security: Override GIT_DEPTH for security scanning jobs
+  # Gitleaks and secret scanning need full history to detect secrets
+  # that were committed and later removed
+  SECURITY_GIT_DEPTH: 0
+  # Security: Pin container image version to prevent supply chain attacks
+  # Update this version periodically after security review
+  ALPINE_VERSION: "3.21"
 
 # Validate plugin structure
 validate-structure:
   stage: validate
-  image: alpine:latest
+  image: alpine:$ALPINE_VERSION
   script:
     - |
       echo "Validating plugin structure..."
@@ -74,7 +80,7 @@ validate-structure:
 # Validate Vimscript syntax - check for basic vimscript errors
 validate-vimscript:
   stage: validate
-  image: alpine:latest
+  image: alpine:$ALPINE_VERSION
   before_script:
     - apk add --no-cache grep
   script:
@@ -104,33 +110,36 @@ validate-vimscript:
 # Lint Lua files with luacheck
 lint-lua:
   stage: lint
-  image: alpine:latest
+  image: alpine:$ALPINE_VERSION
   before_script:
     - apk add --no-cache lua5.4 luarocks5.4
     - luarocks-5.4 install luacheck
   script:
     - |
       echo "Linting Lua files..."
-      luacheck lua/ --globals vim --no-max-line-length --codes || true
+      luacheck lua/ --globals vim --no-max-line-length --codes
       echo "Lua linting complete!"
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-  allow_failure: true
+  # Security: Do not allow lint failures - code quality issues must be fixed
 
 # Test plugin loads in Neovim
 test-neovim-loading:
   stage: test
-  image: alpine:latest
+  image: alpine:$ALPINE_VERSION
   before_script:
     - apk add --no-cache neovim
   script:
     - |
       echo "Testing Neovim plugin loading..."
 
+      # Security: Use mktemp for unpredictable temporary paths
+      TMPDIR=$(mktemp -d)
+      trap 'rm -rf "$TMPDIR"' EXIT
+
       # Create minimal init.lua that loads the plugin
-      mkdir -p /tmp/nvim-test
-      cat > /tmp/nvim-test/init.lua << 'EOF'
+      cat > "$TMPDIR/init.lua" << 'EOF'
       vim.opt.runtimepath:prepend(vim.env.PLUGIN_PATH)
       local ok, geode = pcall(require, 'geode')
       if not ok then
@@ -165,7 +174,7 @@ test-neovim-loading:
       EOF
 
       # Run Neovim with the test config
-      PLUGIN_PATH=$(pwd) nvim --headless -u /tmp/nvim-test/init.lua 2>&1
+      PLUGIN_PATH=$(pwd) nvim --headless -u "$TMPDIR/init.lua" 2>&1
 
       echo "Neovim plugin loads correctly!"
   rules:
@@ -175,29 +184,39 @@ test-neovim-loading:
 # Test filetype detection
 test-filetype:
   stage: test
-  image: alpine:latest
+  image: alpine:$ALPINE_VERSION
   before_script:
     - apk add --no-cache neovim
   script:
     - |
       echo "Testing filetype detection..."
 
-      # Create test files
-      mkdir -p /tmp/test-files
-      echo "MATCH (n) RETURN n" > /tmp/test-files/test.gql
-      echo "MATCH (n) RETURN n" > /tmp/test-files/test.cypher
-      echo "MATCH (n) RETURN n" > /tmp/test-files/test.gcypher
-      echo "MATCH (n) RETURN n" > /tmp/test-files/test.pgql
+      # Security: Use mktemp for unpredictable temporary paths
+      TMPDIR=$(mktemp -d)
+      trap 'rm -rf "$TMPDIR"' EXIT
 
-      # Test filetype detection
-      cat > /tmp/test-ft.lua << 'EOF'
+      # Create test files
+      mkdir -p "$TMPDIR/test-files"
+      echo "MATCH (n) RETURN n" > "$TMPDIR/test-files/test.gql"
+      echo "MATCH (n) RETURN n" > "$TMPDIR/test-files/test.cypher"
+      echo "MATCH (n) RETURN n" > "$TMPDIR/test-files/test.gcypher"
+      echo "MATCH (n) RETURN n" > "$TMPDIR/test-files/test.pgql"
+
+      # Test filetype detection - use env var for temp path
+      export TEST_TMPDIR="$TMPDIR"
+      cat > "$TMPDIR/test-ft.lua" << 'EOF'
+      -- Security: Sanitize paths from environment variables
+      local plugin_path = vim.fn.fnameescape(vim.env.PLUGIN_PATH)
       vim.opt.runtimepath:prepend(vim.env.PLUGIN_PATH)
       -- Enable filetype detection before loading the plugin
       vim.cmd('filetype on')
       dofile(vim.env.PLUGIN_PATH .. '/plugin/geode.lua')
 
+      local tmpdir = vim.fn.fnameescape(vim.env.TEST_TMPDIR)
+
       local function test_filetype(file, expected)
-        vim.cmd('edit ' .. file)
+        local safe_file = vim.fn.fnameescape(file)
+        vim.cmd('edit ' .. safe_file)
         -- Trigger filetype detection
         vim.cmd('filetype detect')
         if vim.bo.filetype == expected then
@@ -210,10 +229,10 @@ test-filetype:
       end
 
       local all_ok = true
-      all_ok = test_filetype('/tmp/test-files/test.gql', 'gql') and all_ok
-      all_ok = test_filetype('/tmp/test-files/test.gcypher', 'gql') and all_ok
-      all_ok = test_filetype('/tmp/test-files/test.cypher', 'gql') and all_ok
-      all_ok = test_filetype('/tmp/test-files/test.pgql', 'gql') and all_ok
+      all_ok = test_filetype(tmpdir .. '/test-files/test.gql', 'gql') and all_ok
+      all_ok = test_filetype(tmpdir .. '/test-files/test.gcypher', 'gql') and all_ok
+      all_ok = test_filetype(tmpdir .. '/test-files/test.cypher', 'gql') and all_ok
+      all_ok = test_filetype(tmpdir .. '/test-files/test.pgql', 'gql') and all_ok
 
       if not all_ok then
         vim.cmd('cquit 1')
@@ -221,7 +240,7 @@ test-filetype:
       vim.cmd('quit')
       EOF
 
-      PLUGIN_PATH=$(pwd) nvim --headless -u NONE -c "lua dofile('/tmp/test-ft.lua')" 2>&1
+      PLUGIN_PATH=$(pwd) nvim --headless -u NONE -c "lua dofile('$TMPDIR/test-ft.lua')" 2>&1
 
       echo "Filetype detection works correctly!"
   rules:
@@ -231,7 +250,7 @@ test-filetype:
 # Test help documentation
 test-help:
   stage: test
-  image: alpine:latest
+  image: alpine:$ALPINE_VERSION
   timeout: 5m
   before_script:
     - apk add --no-cache neovim
@@ -239,14 +258,18 @@ test-help:
     - |
       echo "Testing help documentation..."
 
+      # Security: Use mktemp for unpredictable temporary paths
+      TMPDIR=$(mktemp -d)
+      trap 'rm -rf "$TMPDIR"' EXIT
+
       # Generate help tags using a Lua script for better control
-      cat > /tmp/gen-tags.lua << 'EOF'
+      cat > "$TMPDIR/gen-tags.lua" << 'EOF'
       vim.cmd('helptags doc/')
       print("Help tags generated")
       vim.cmd('qall!')
       EOF
 
-      timeout 60 nvim --headless -u NONE -c "lua dofile('/tmp/gen-tags.lua')" 2>&1 || {
+      timeout 60 nvim --headless -u NONE -c "lua dofile('$TMPDIR/gen-tags.lua')" 2>&1 || {
         echo "Warning: helptags generation timed out or failed"
       }
 
@@ -261,10 +284,12 @@ test-help:
       fi
 
       # Test help topic can be accessed
-      cat > /tmp/test-help.lua << 'EOF'
+      cat > "$TMPDIR/test-help.lua" << 'EOF'
       vim.opt.runtimepath:prepend(vim.env.PLUGIN_PATH)
+      -- Security: Sanitize path from environment variable
+      local safe_path = vim.fn.fnameescape(vim.env.PLUGIN_PATH .. '/doc/geode.txt')
       -- Try to open the help file directly
-      local ok = pcall(vim.cmd, 'edit ' .. vim.env.PLUGIN_PATH .. '/doc/geode.txt')
+      local ok = pcall(vim.cmd, 'edit ' .. safe_path)
       if not ok then
         print("FAIL: could not open geode.txt")
         vim.cmd('cquit 1')
@@ -273,7 +298,7 @@ test-help:
       vim.cmd('qall!')
       EOF
 
-      timeout 30 sh -c 'PLUGIN_PATH=$(pwd) nvim --headless -u NONE -c "lua dofile(\"/tmp/test-help.lua\")"' 2>&1 || {
+      timeout 30 sh -c "PLUGIN_PATH=$(pwd) nvim --headless -u NONE -c \"lua dofile('$TMPDIR/test-help.lua')\"" 2>&1 || {
         echo "Warning: help test timed out"
       }
 

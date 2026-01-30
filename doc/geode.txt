@@ -75,14 +75,19 @@ The setup function accepts a configuration table:
         -- Server connection
         server = {
             host = "localhost",          -- Geode server host
-            port = 3141,                 -- Geode server port
+            port = 3141,                 -- Geode server port (1-65535)
             auto_connect = false,        -- Auto-connect on startup
+            tls = false,                 -- Enable TLS encryption
+            tls_skip_verify = false,     -- Skip TLS cert verification (INSECURE)
+            tls_cert = nil,              -- Path to client certificate
+            tls_key = nil,               -- Path to client key
+            tls_ca = nil,                -- Path to CA certificate
         },
 
         -- Query execution
         query = {
-            timeout = 30000,             -- Query timeout (ms)
-            max_results = 1000,          -- Maximum results to display
+            timeout = 30000,             -- Query timeout (ms, 1000-600000)
+            max_results = 1000,          -- Maximum results (1-100000)
             output_format = "json",      -- Output format: json, table
         },
 
