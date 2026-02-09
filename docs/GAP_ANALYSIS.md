@@ -26,7 +26,7 @@
 
 ### Top 5 Risks (All Resolved)
 
-1. ~~**CI components use unpinned @latest tags** (Medium)~~ - **WON'T FIX**: Managed via separate controls [#10]
+1. ~~**CI components use unpinned @latest tags** (Medium)~~ - **CLOSED**: Pinned all 7 to @v1.17.0 [#10]
 2. ~~**CI uses unpinned alpine:latest container images** (Medium)~~ - **CLOSED**: Pinned to alpine:$ALPINE_VERSION [#11]
 3. ~~**Gitleaks Allowlist Too Permissive** (Medium)~~ - **CLOSED**: Removed .lua, .vim, .md exclusions
 4. ~~**SBOM Scan Allows Failures** (Medium)~~ - **CLOSED**: Removed allow_failure
@@ -36,7 +36,7 @@
 
 | Rank | Severity | Risk Score | Finding | Component | CWE/OWASP | Evidence | GitLab Issue | Fix Summary | Status |
 |------|----------|------------|---------|-----------|-----------|----------|--------------|-------------|--------|
-| 1 | Medium | 56 | CI components use unpinned @latest tags | `.gitlab-ci.yml` | CWE-1357, A08:2021 | `.gitlab-ci.yml:3-26` | [#10](https://gitlab.com/devnw/codepros/geode/geode-neovim/-/issues/10) | Managed via separate controls | **WON'T FIX** |
+| 1 | Medium | 56 | CI components use unpinned @latest tags | `.gitlab-ci.yml` | CWE-1357, A08:2021 | `.gitlab-ci.yml:3-26` | [#10](https://gitlab.com/devnw/codepros/geode/geode-neovim/-/issues/10) | Pinned all 7 components to @v1.17.0 | **CLOSED** |
 | 2 | Medium | 48 | CI uses unpinned alpine:latest container images | `.gitlab-ci.yml` | CWE-1357, A08:2021 | `.gitlab-ci.yml:51,81,112,129,183,239` | [#11](https://gitlab.com/devnw/codepros/geode/geode-neovim/-/issues/11) | Pinned to alpine:$ALPINE_VERSION (3.21) | **CLOSED** |
 | 3 | Medium | 48 | Gitleaks allowlist excludes .lua, .vim, .md files | `.gitleaks.toml` | CWE-798, CWE-200 | `.gitleaks.toml:11-19` | [#1](https://gitlab.com/devnw/codepros/geode/geode-neovim/-/issues/1) | Removed broad file type exclusions | **CLOSED** |
 | 4 | Medium | 48 | SBOM vulnerability scan allows failures | `.gitlab-ci.yml` | CWE-1395, A06:2021 | `.gitlab-ci.yml:22` | [#2](https://gitlab.com/devnw/codepros/geode/geode-neovim/-/issues/2) | Removed allow_failure: true | **CLOSED** |
@@ -229,7 +229,7 @@ M.MAX_RESULTS_DEFAULT = 1000
 
 ---
 
-### Gap #10: CI Components Use Unpinned @latest Tags (WON'T FIX)
+### Gap #10: CI Components Use Unpinned @latest Tags (CLOSED)
 
 **File:** `.gitlab-ci.yml`
 
@@ -247,7 +247,7 @@ M.MAX_RESULTS_DEFAULT = 1000
 
 **Remediation:** Pin components to specific SHA commits or semver tags.
 
-**Resolution:** WON'T FIX - CI component versions are managed through separate organizational controls. The `devnw/ci-catalog` components are internally maintained and governed by the organization's CI/CD security policies.
+**Resolution:** CLOSED - All 7 CI components pinned from `@latest` to `@v1.17.0` (the latest tag on `devnw/ci-catalog`). This provides defense-in-depth alongside existing organizational controls.
 
 ---
 
@@ -583,7 +583,7 @@ end
 
 | Finding | Severity | GitLab Issue | Status |
 |---------|----------|--------------|--------|
-| CI components use unpinned @latest tags | Medium | [#10](https://gitlab.com/devnw/codepros/geode/geode-neovim/-/issues/10) | **WON'T FIX** |
+| CI components use unpinned @latest tags | Medium | [#10](https://gitlab.com/devnw/codepros/geode/geode-neovim/-/issues/10) | **CLOSED** |
 | CI uses unpinned alpine:latest container images | Medium | [#11](https://gitlab.com/devnw/codepros/geode/geode-neovim/-/issues/11) | **CLOSED** |
 | SBOM vulnerability scan allows failures | Medium | [#2](https://gitlab.com/devnw/codepros/geode/geode-neovim/-/issues/2) | **CLOSED** |
 | Lua linting allows failures | Low | [#4](https://gitlab.com/devnw/codepros/geode/geode-neovim/-/issues/4) | **CLOSED** |
@@ -633,7 +633,7 @@ No container/IaC findings. CI uses pinned `alpine:$ALPINE_VERSION` (3.21) images
 
 ### Second Review (All Resolved)
 
-8. ~~**Pin CI component versions**~~ - ⚪ WON'T FIX [#10] - Managed via separate controls
+8. ~~**Pin CI component versions**~~ - CLOSED [#10] - Pinned all 7 to @v1.17.0
 9. **Pin container image versions** - ✅ DONE [#11] - Pinned to alpine:$ALPINE_VERSION (3.21)
 10. **Validate TLS certificate paths** - ✅ DONE [#12] - Added validate_file_path function
 

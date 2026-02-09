@@ -1,27 +1,27 @@
 include:
   # Security scanning
-  - component: gitlab.com/devnw/ci-catalog/security-sast@latest
+  - component: gitlab.com/devnw/ci-catalog/security-sast@v1.17.0
     inputs:
       stage: security
 
-  - component: gitlab.com/devnw/ci-catalog/security-dependency-scanning@latest
+  - component: gitlab.com/devnw/ci-catalog/security-dependency-scanning@v1.17.0
     inputs:
       stage: security
 
-  - component: gitlab.com/devnw/ci-catalog/security-secrets@latest
+  - component: gitlab.com/devnw/ci-catalog/security-secrets@v1.17.0
     inputs:
       stage: security
 
-  - component: gitlab.com/devnw/ci-catalog/security-gitleaks@latest
+  - component: gitlab.com/devnw/ci-catalog/security-gitleaks@v1.17.0
 
   # SBOM generation and scanning
-  - component: gitlab.com/devnw/ci-catalog/sbom-generate@latest
+  - component: gitlab.com/devnw/ci-catalog/sbom-generate@v1.17.0
 
-  - component: gitlab.com/devnw/ci-catalog/sbom-scan@latest
+  - component: gitlab.com/devnw/ci-catalog/sbom-scan@v1.17.0
     # Security: Do not allow SBOM scan failures - vulnerabilities must block pipeline
 
   # Release creation
-  - component: gitlab.com/devnw/ci-catalog/release-semantic@latest
+  - component: gitlab.com/devnw/ci-catalog/release-semantic@v1.17.0
     inputs:
       stage: release
 
