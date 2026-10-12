@@ -47,13 +47,13 @@ repos:
     exclude: ^(\.gitlab-ci\.yml)
 
 - repo: https://github.com/JohnnyMorganz/StyLua
-  rev: v2.5.2
+  rev: v2.6.0
   hooks:
   - id: stylua
     args: [--check]
 
 - repo: https://github.com/commitizen-tools/commitizen
-  rev: v4.19.1
+  rev: v4.19.2
   hooks:
   - id: commitizen
     stages: [commit-msg]
