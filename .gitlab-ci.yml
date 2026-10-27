@@ -1,15 +1,15 @@
 include:
   # Security scanning
-  - component: gitlab.com/devnw/ci-catalog/security-gitleaks@aad997d40e358eeef7ec943f761498341c37c724
+  - component: gitlab.com/devnw/ci-catalog/security-gitleaks@v1.58.0
 
   # SBOM generation and scanning
-  - component: gitlab.com/devnw/ci-catalog/sbom-generate@aad997d40e358eeef7ec943f761498341c37c724
+  - component: gitlab.com/devnw/ci-catalog/sbom-generate@v1.58.0
 
-  - component: gitlab.com/devnw/ci-catalog/sbom-scan@aad997d40e358eeef7ec943f761498341c37c724
+  - component: gitlab.com/devnw/ci-catalog/sbom-scan@v1.58.0
     # Security: Do not allow SBOM scan failures - vulnerabilities must block pipeline
 
   # Release creation
-  - component: gitlab.com/devnw/ci-catalog/release-semantic@aad997d40e358eeef7ec943f761498341c37c724
+  - component: gitlab.com/devnw/ci-catalog/release-semantic@v1.58.0
     inputs:
       stage: release
 
@@ -46,7 +46,7 @@ variables:
   SECURITY_GIT_DEPTH: 0
   # Security: Pin container image version to prevent supply chain attacks
   # Update this version periodically after security review
-  ALPINE_VERSION: "3.21"
+  ALPINE_VERSION: "3.24"
 
 # Validate plugin structure
 validate-structure:
