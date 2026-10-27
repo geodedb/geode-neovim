@@ -27,13 +27,13 @@ repos:
   - id: check-shebang-scripts-are-executable
 
 - repo: https://github.com/shellcheck-py/shellcheck-py
-  rev: v0.10.0.1
+  rev: v0.11.0.1
   hooks:
   - id: shellcheck
     args: [--severity=error, --shell=bash]
 
 - repo: https://github.com/igorshubovych/markdownlint-cli
-  rev: v0.49.1
+  rev: v0.50.0
   hooks:
   - id: markdownlint
     args: [--fix, --disable, MD013, MD033, MD041, MD024, --]
@@ -53,7 +53,7 @@ repos:
     args: [--check]
 
 - repo: https://github.com/commitizen-tools/commitizen
-  rev: v4.19.2
+  rev: v4.19.3
   hooks:
   - id: commitizen
     stages: [commit-msg]
