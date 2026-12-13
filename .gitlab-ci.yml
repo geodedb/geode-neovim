@@ -1,31 +1,25 @@
 include:
+  - component: gitlab.devnw.com/platform/ci-catalog/mr-policy@v1.64.2
+    inputs:
+      image: registry.devnw.com/platform/ci-catalog/signing@sha256:405efbbaeddf74d176b399ac470d574eb92e548b2d5481f0897c50c559df798c
+  - project: platform/ci-catalog
+    file: /workflow.yml
+    ref: v1.64.2
   # Security scanning
-  - component: gitlab.com/devnw/ci-catalog/security-gitleaks@v1.63.1
+  - component: gitlab.devnw.com/platform/ci-catalog/security-gitleaks@v1.63.1
 
   # SBOM generation and scanning
-  - component: gitlab.com/devnw/ci-catalog/sbom-generate@v1.63.1
+  - component: gitlab.devnw.com/platform/ci-catalog/sbom-generate@v1.63.1
 
-  - component: gitlab.com/devnw/ci-catalog/sbom-scan@v1.63.1
+  - component: gitlab.devnw.com/platform/ci-catalog/sbom-scan@v1.63.1
     # Security: Do not allow SBOM scan failures - vulnerabilities must block pipeline
 
   # Release creation
-  - component: gitlab.com/devnw/ci-catalog/release-semantic@v1.63.1
+  - component: gitlab.devnw.com/platform/ci-catalog/release-semantic@v1.63.1
     inputs:
       release_auth: job_token
       stage: release
 
-workflow:
-  # An open MR owns push validation; keep schedules, API, trigger,
-  # parent pipelines, tags and manual runs admitted as before.
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS'
-      when: never
-    - when: always
-  # SRE-172: a newer commit on the same ref cancels the superseded pipeline's
-  # interruptible (validation) jobs. Release/deploy jobs stay non-interruptible.
-  auto_cancel:
-    on_job_failure: all
-    on_new_commit: interruptible
 
 default:
   tags:
@@ -41,7 +35,6 @@ stages:
   - release
 
 variables:
-  GIT_DEPTH: 1
   # Security: Override GIT_DEPTH for security scanning jobs
   # Gitleaks and secret scanning need full history to detect secrets
   # that were committed and later removed
